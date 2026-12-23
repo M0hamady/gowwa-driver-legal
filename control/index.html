@@ -9,50 +9,112 @@
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="brand-mark">🛵</span><div><strong>توصيل جوّه</strong><small>لوحة تحكم الأدمن</small></div></div>
-  <nav class="topnav"><span class="on">📍 الخريطة</span><span>الكباتن</span><span>الطلبات</span></nav>
-  <div class="top-actions"><span id="lastUpdate" class="muted"></span><button id="refreshBtn" class="btn ghost" hidden>حدّث</button><button id="logoutBtn" class="btn ghost" hidden>خروج</button></div>
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">🛵</span>
+    <div><strong>توصيل جوّه</strong><small>لوحة تحكم التوصيل</small></div>
+  </div>
+  <label class="global-search">
+    <span aria-hidden="true">🔎</span>
+    <input id="globalSearch" placeholder="ابحث عن كابتن أو طلب أو منطقة…">
+  </label>
+  <div class="top-actions">
+    <span id="liveBadge" class="live-badge" hidden><i></i>مباشر الآن</span>
+    <span id="lastUpdate" class="muted"></span>
+    <button id="refreshBtn" class="btn ghost" hidden>حدّث</button>
+    <button id="logoutBtn" class="btn ghost" hidden>خروج</button>
+  </div>
 </header>
 
 <section id="loginView" class="login-wrap">
   <form id="loginForm" class="login-card">
+    <span class="brand-mark big" aria-hidden="true">🛵</span>
     <h1>دخول الأدمن</h1>
-    <p>سجّل برقمك وكلمة السر عشان تشوف الكباتن الشغالين ولوكيشنهم.</p>
+    <p>سجّل برقمك وكلمة السر عشان تشوف الكباتن الشغالين ولوكيشنهم والمناطق والطلبات المستنية.</p>
     <label>رقم الموبايل<input id="phone" inputmode="tel" autocomplete="username" required placeholder="01xxxxxxxxx"></label>
     <label>كلمة السر<input id="password" type="password" autocomplete="current-password" required></label>
     <p id="loginError" class="error" hidden></p>
-    <button class="btn primary big" type="submit" id="loginBtn">دخول</button>
+    <button class="btn gold big" type="submit" id="loginBtn">دخول اللوحة</button>
   </form>
 </section>
 
 <main id="boardView" hidden>
-  <section class="stats" id="stats"></section>
+  <p id="boardError" class="error" hidden></p>
+
+  <!-- ١) الأرقام -->
+  <section class="stats" id="stats" aria-label="أرقام التشغيل"></section>
+
+  <!-- ٢) فلتر المناطق الحقيقية -->
+  <section class="zone-strip card">
+    <div class="section-head">
+      <h2>المناطق</h2>
+      <small id="zoneStripNote">مناطق الباك إند بحدودها ومراكزها — دوس منطقة تفلتر الكباتن والطلبات</small>
+    </div>
+    <div id="zoneChips" class="zone-chips"></div>
+  </section>
+
+  <!-- ٣) الخريطة والكباتن والكابتن المختار -->
   <section class="board">
-    <aside class="panel captains-panel">
-      <div class="panel-head"><h2>الكباتن</h2><small>التابعين والأحرار</small></div>
-      <div class="filters" role="tablist">
+    <aside class="panel captains-panel card">
+      <div class="panel-head">
+        <div><h2>الكباتن</h2><small>التابعين والأحرار</small></div>
+        <span id="captainCount" class="count-badge"></span>
+      </div>
+      <div class="filters" role="tablist" aria-label="فلتر الكباتن">
         <button data-filter="all" class="chip on">الكل</button>
         <button data-filter="affiliated" class="chip">التابعين</button>
         <button data-filter="free" class="chip">الأحرار</button>
       </div>
-      <input id="search" class="search" placeholder="ابحث باسم الكابتن…">
       <div id="captainList" class="captain-list"></div>
     </aside>
-    <section class="map-wrap">
+
+    <section class="map-wrap card" aria-label="الخريطة المباشرة">
       <div id="map"></div>
+      <div class="map-title"><strong>الخريطة المباشرة</strong><small id="mapUpdated"></small></div>
+      <div id="requestMapCard" class="request-map-card" hidden></div>
+      <div class="map-toggles">
+        <button id="toggleZones" class="map-toggle on" type="button">إظهار المناطق</button>
+        <button id="togglePlaces" class="map-toggle on" type="button">البوابات والمعالم</button>
+        <button id="fitMap" class="map-toggle" type="button">تكبير الخريطة</button>
+      </div>
       <div class="legend">
         <strong>حالة الكابتن</strong>
-        <span><i style="background:#1a9e54"></i>متاح</span>
-        <span><i style="background:#2563eb"></i>في أوردر</span>
-        <span><i style="background:#d97706"></i>شغال واللوكيشن مقفول</span>
-        <span><i style="background:#9ca3af"></i>مش شغال</span>
+        <span><i style="background:#159a4c"></i>متاح</span>
+        <span><i style="background:#e8a100"></i>في أوردر</span>
+        <span><i style="background:#9aa5a0"></i>لوكيشن مقفول / مش شغال</span>
+        <span><i class="legend-line"></i>حدود المنطقة</span>
+        <span>📦 مكان استلام الطلب</span>
+        <span>🏁 مكان توصيل الطلب</span>
+        <span><i class="legend-route"></i>طريق الطلب منين لفين</span>
       </div>
     </section>
-    <aside class="panel detail-panel" id="detailPanel">
-      <div class="empty">دوس على أي كابتن عشان تشوف حالته وأقرب طلب له.</div>
+
+    <aside class="panel detail-panel card" id="detailPanel">
+      <div class="empty">دوس على أي كابتن عشان تشوف حالته ومنطقته وأقرب نقطة وأقرب طلب له.</div>
     </aside>
   </section>
-  <p id="boardError" class="error" hidden></p>
+
+  <!-- ٤) الطلبات المستنية + المناطق والأسعار -->
+  <section class="lower-grid">
+    <section class="card requests-panel">
+      <div class="section-head">
+        <div><h2>الطلبات المستنية</h2><small>مفتوحة ومستنية كابتن — بمنطقة الانطلاق والوصول</small></div>
+        <span id="requestCount" class="count-badge"></span>
+      </div>
+      <div id="requestList" class="request-list"></div>
+    </section>
+
+    <section class="card zones-panel">
+      <div class="section-head">
+        <div><h2>المناطق وأسعارها</h2><small>كل منطقة: كباتنها وطلباتها وحدودها</small></div>
+        <span id="zoneCount" class="count-badge"></span>
+      </div>
+      <div id="zoneList" class="zone-list"></div>
+      <div class="rates-box">
+        <h3>أسعار مناطق الكابتن المختار</h3>
+        <div id="ratesList"><div class="empty">اختار كابتن عشان تشوف أسعار مناطقه الحقيقية من الباك إند.</div></div>
+      </div>
+    </section>
+  </section>
 </main>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
