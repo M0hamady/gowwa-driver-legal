@@ -8,11 +8,59 @@ import {
   ROUTES, LOGIN_ROUTE, normalizeRoute, routeFromPathname, guardRoute, safeReturnTo,
   ORDER_STATUS_AR, filterOrders, clampZoom,
   normalizeMapLayers, toggleMapLayer,
+  PERSISTENT_SESSION_KEY, PERSISTENT_RETURN_KEY,
+  normalizePersistentSession, persistentSessionFromLogin, sessionNeedsRefresh,
+  findCaptainNameDeep, requestCaptainName,
 } from './logic.js';
 
 const API = 'https://gowwa-backend.vercel.app';
 const $ = (id) => document.getElementById(id);
-let token = sessionStorage.getItem('gowwa-control-token') || '';
+
+function loadPersistentSession() {
+  try {
+    const saved = normalizePersistentSession(localStorage.getItem(PERSISTENT_SESSION_KEY));
+    if (saved) return saved;
+    // ترحيل جلسة النسخة القديمة مرة واحدة بدل ما نطلب الدخول من جديد.
+    const legacyAccess = sessionStorage.getItem('gowwa-control-token') || '';
+    if (legacyAccess) {
+      const migrated = { access: legacyAccess, refresh: '' };
+      localStorage.setItem(PERSISTENT_SESSION_KEY, JSON.stringify(migrated));
+      sessionStorage.removeItem('gowwa-control-token');
+      return migrated;
+    }
+  } catch {}
+  return null;
+}
+
+let session = loadPersistentSession();
+let token = session?.access || '';
+let refreshPromise = null;
+
+function savePersistentSession(nextSession) {
+  session = normalizePersistentSession(nextSession);
+  token = session?.access || '';
+  try {
+    if (session) localStorage.setItem(PERSISTENT_SESSION_KEY, JSON.stringify(session));
+    else localStorage.removeItem(PERSISTENT_SESSION_KEY);
+    sessionStorage.removeItem('gowwa-control-token');
+  } catch {}
+  return session;
+}
+
+function rememberReturnTo(route) {
+  try { localStorage.setItem(PERSISTENT_RETURN_KEY, safeReturnTo(route)); } catch {}
+}
+
+function takeReturnTo() {
+  let saved = '/';
+  try {
+    saved = localStorage.getItem(PERSISTENT_RETURN_KEY)
+      || sessionStorage.getItem('gowwa-control-return') || '/';
+    localStorage.removeItem(PERSISTENT_RETURN_KEY);
+    sessionStorage.removeItem('gowwa-control-return');
+  } catch {}
+  return safeReturnTo(saved);
+}
 let captains = [];
 let waiting = [];
 let allRequests = [];
@@ -41,10 +89,14 @@ function loadMapLayers() {
 let mapLayers = loadMapLayers();
 let lastLoadedAt = null;
 
-async function api(path, options = {}) {
+async function rawApi(path, options = {}, useToken = true) {
   const res = await fetch(`${API}${path}`, {
     ...options,
-    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(options.headers || {}) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(useToken && token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -53,6 +105,50 @@ async function api(path, options = {}) {
     throw err;
   }
   return data.data ?? data;
+}
+
+async function refreshPersistentSession() {
+  if (!session?.refresh) return false;
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const data = await rawApi('/api/v1/accounts_roles/auth/token/refresh/', {
+        method: 'POST',
+        body: JSON.stringify({ refresh: session.refresh }),
+      }, false);
+      const nextSession = normalizePersistentSession({
+        access: data.access || '',
+        refresh: data.refresh || session.refresh,
+      });
+      if (!nextSession?.access) throw new Error('تجديد الجلسة ما كملش، حاول تاني.');
+      savePersistentSession(nextSession);
+      return true;
+    })().finally(() => { refreshPromise = null; });
+  }
+  return refreshPromise;
+}
+
+async function ensureFreshSession() {
+  if (!sessionNeedsRefresh(session)) return Boolean(session);
+  try {
+    return await refreshPersistentSession();
+  } catch (err) {
+    // الشبكة واقعة ما تخرّجش محمد؛ الرفض الحقيقي من الباك إند بس هو اللي يخرّج.
+    if (err.status === 401) throw err;
+    return Boolean(session);
+  }
+}
+
+async function api(path, options = {}) {
+  const isAuthPath = path.includes('/auth/native/login/')
+    || path.includes('/auth/token/refresh/');
+  if (!isAuthPath && session?.refresh) await ensureFreshSession();
+  try {
+    return await rawApi(path, options, !isAuthPath);
+  } catch (err) {
+    if (isAuthPath || err.status !== 401 || !session?.refresh) throw err;
+    await refreshPersistentSession();
+    return rawApi(path, options);
+  }
 }
 
 function esc(s) {
@@ -88,8 +184,8 @@ function routeUrl(route) {
 
 function navigate(route, replace = false) {
   const target = normalizeRoute(route);
-  const guarded = guardRoute(target, Boolean(token));
-  if (!token && guarded.returnTo) sessionStorage.setItem('gowwa-control-return', guarded.returnTo);
+  const guarded = guardRoute(target, Boolean(session));
+  if (!session && guarded.returnTo) rememberReturnTo(guarded.returnTo);
   const url = routeUrl(guarded.route);
   if (replace) history.replaceState({}, '', url); else history.pushState({}, '', url);
   renderRoute(guarded.route);
@@ -113,8 +209,8 @@ function openDrawer() { $('sidebar').classList.add('open'); $('menuScrim').hidde
 function closeDrawer() { $('sidebar').classList.remove('open'); $('menuScrim').hidden = true; }
 
 function renderRoute(route) {
-  const guarded = guardRoute(route, Boolean(token));
-  if (!token && guarded.returnTo) sessionStorage.setItem('gowwa-control-return', guarded.returnTo);
+  const guarded = guardRoute(route, Boolean(session));
+  if (!session && guarded.returnTo) rememberReturnTo(guarded.returnTo);
   currentRoute = guarded.route;
   const isLogin = currentRoute === LOGIN_ROUTE;
   $('loginView').hidden = !isLogin;
@@ -504,7 +600,7 @@ function renderRequests() {
         <span class="request-meta">
           <span>من ${esc(r.origin_label_ar || NOT_RECORDED)}</span>
           <span>إلى ${esc(r.destination_label_ar || NOT_RECORDED)}</span>
-          <span>${esc(ORDER_STATUS_AR[r.status] || 'حالة مش واضحة')}</span><span>${(r.bids || []).length} عرض وصل</span>${r.courier_name ? `<span>الكابتن: ${esc(r.courier_name)}</span>` : ''}
+          <span>${esc(ORDER_STATUS_AR[r.status] || 'حالة مش واضحة')}</span><span>${(r.bids || []).length} عرض وصل</span>${requestCaptainName(r) ? `<span>الكابتن: ${esc(requestCaptainName(r))}</span>` : r.status !== 'open' ? '<span>الكابتن: الاسم لسه ما اتسجلتش</span>' : ''}
           ${route.km != null ? `<span>طريق الطلب ${distanceLabel(route.km)}</span>` : ''}
           ${isFeatured && featured.reason === 'nearest'
             ? `<span>الأقرب لـ${esc(featured.captain.name)} · ${distanceLabel(featured.km)}</span>`
@@ -645,7 +741,7 @@ function renderOverview() {
       <button type="button" data-overview-order="${o.id}">
         <span><b>#${o.id}</b><small>${o.created_at ? new Date(o.created_at).toLocaleString('ar-EG') : NOT_RECORDED}</small></span>
         <span>${esc(requestZonesLabel(o))}<small>${esc(o.pickup_text || NOT_RECORDED)} ← ${esc(o.dropoff_text || NOT_RECORDED)}</small></span>
-        <span class="tag ${o.status === 'open' ? 'free' : ''}">${esc(ORDER_STATUS_AR[o.status] || 'حالة مش واضحة')}</span>
+        <span class="tag ${o.status === 'open' ? 'free' : ''}">${esc(ORDER_STATUS_AR[o.status] || 'حالة مش واضحة')}${requestCaptainName(o) ? `<small>الكابتن: ${esc(requestCaptainName(o))}</small>` : ''}</span>
         <b>${esc(o.price_egp || '—')} جنيه</b>
       </button>`).join('')}</div>`
     : `<div class="empty">لسه ما اتسجلتش طلبات في الحساب ده.</div>`;
@@ -737,7 +833,16 @@ async function loadRates(captainId) {
   ]);
   selectedRates = ratesRes.status === 'fulfilled' ? ratesRes.value : null;
   selectedPhone = detailRes.status === 'fulfilled' ? findPhoneDeep(detailRes.value) : null;
-  if (String(selectedId) === String(captainId)) { renderRates(); renderDetail(); renderWhatsapp(); renderRatesCaptainOptions(); }
+  const detailName = detailRes.status === 'fulfilled'
+    ? findCaptainNameDeep(detailRes.value) : null;
+  if (detailName) {
+    const captain = captains.find((c) => String(c.id) === String(captainId));
+    if (captain) { captain.name = detailName; captain.nameMissing = false; }
+  }
+  if (String(selectedId) === String(captainId)) {
+    renderRates(); renderDetail(); renderWhatsapp(); renderRatesCaptainOptions();
+    renderList(); renderMap(); renderOverview();
+  }
 }
 
 function selectCaptain(id, focusMap) {
@@ -757,12 +862,14 @@ function selectCaptain(id, focusMap) {
 async function loadBoard() {
   $('boardError').hidden = true;
   try {
-    const [driversRes, liveRes, requestsRes, zonesRes, landmarksRes] = await Promise.allSettled([
+    const [driversRes, liveRes, requestsRes, zonesRes, landmarksRes, adminRes] = await Promise.allSettled([
       api('/api/v1/marketing/external-orders/drivers/'),
       api('/api/v1/transit_hub/dispatch/live/'),
       api('/marketing/v1/delivery-requests?page=1&page_size=30'),
       api('/api/v1/map_geo/zones/'),
       api('/api/v1/map_geo/landmarks/?page_size=1000'),
+      // مصدر احتياطي لاسم الكابتن الحقيقي لو نقطة الكباتن رجّعت اسم عام.
+      api('/api/v1/transit_hub/driver/admin/finance/'),
     ]);
     if (driversRes.status === 'rejected' && driversRes.reason.status === 401) throw driversRes.reason;
     const drivers = driversRes.status === 'fulfilled' ? (driversRes.value.drivers || []) : [];
@@ -772,7 +879,9 @@ async function loadBoard() {
       ? (Array.isArray(zonesRes.value) ? zonesRes.value : zonesRes.value.results || []) : zones);
     landmarks = normalizeLandmarks(landmarksRes.status === 'fulfilled'
       ? (Array.isArray(landmarksRes.value) ? landmarksRes.value : landmarksRes.value.results || []) : [], zones);
-    captains = enrichCaptains(mergeCaptains(drivers, live), zones, landmarks);
+    const adminRows = adminRes.status === 'fulfilled'
+      ? (adminRes.value.results || adminRes.value.drivers || []) : [];
+    captains = enrichCaptains(mergeCaptains(drivers, live, adminRows), zones, landmarks);
     allRequests = requests;
     waiting = waitingRequests(requests);
     lastLoadedAt = new Date();
@@ -797,9 +906,8 @@ function enterApp(route) {
 }
 
 function logout(message = '', returnTo = null) {
-  token = '';
-  sessionStorage.removeItem('gowwa-control-token');
-  if (returnTo) sessionStorage.setItem('gowwa-control-return', safeReturnTo(returnTo));
+  savePersistentSession(null);
+  if (returnTo) rememberReturnTo(returnTo);
   history.replaceState({}, '', routeUrl(LOGIN_ROUTE));
   renderRoute(LOGIN_ROUTE);
   if (message) {
@@ -818,11 +926,10 @@ $('loginForm').addEventListener('submit', async (e) => {
       method: 'POST',
       body: JSON.stringify({ phone: $('phone').value.trim(), password: $('password').value }),
     });
-    token = data.access || data.token || '';
-    if (!token) throw new Error('الدخول ما كملش، حاول تاني.');
-    sessionStorage.setItem('gowwa-control-token', token);
-    const returnTo = safeReturnTo(sessionStorage.getItem('gowwa-control-return') || '/');
-    sessionStorage.removeItem('gowwa-control-return');
+    const nextSession = persistentSessionFromLogin(data);
+    if (!nextSession?.access) throw new Error('الدخول ما كملش، حاول تاني.');
+    savePersistentSession(nextSession);
+    const returnTo = takeReturnTo();
     history.replaceState({}, '', routeUrl(returnTo));
     enterApp(returnTo);
   } catch (err) {
@@ -879,17 +986,19 @@ document.addEventListener('fullscreenchange', () => {
   setTimeout(() => { if (map) { map.invalidateSize(); renderMap(); } }, 80);
 });
 
+window.addEventListener('gowwa-leaflet-ready', () => renderMap());
+
 window.addEventListener('popstate', () => {
   const route = routeFromPathname(window.location.pathname, basePath());
-  const guarded = guardRoute(route, Boolean(token));
+  const guarded = guardRoute(route, Boolean(session));
   if (guarded.redirected) history.replaceState({}, '', routeUrl(guarded.route));
   renderRoute(guarded.route);
 });
 
 const initialRoute = routeFromPathname(window.location.pathname, basePath());
-const initialGuard = guardRoute(initialRoute, Boolean(token));
-if (!token && initialGuard.returnTo) sessionStorage.setItem('gowwa-control-return', initialGuard.returnTo);
+const initialGuard = guardRoute(initialRoute, Boolean(session));
+if (!session && initialGuard.returnTo) rememberReturnTo(initialGuard.returnTo);
 if (initialGuard.redirected) history.replaceState({}, '', routeUrl(initialGuard.route));
 renderRoute(initialGuard.route);
-if (token) loadBoard();
-setInterval(() => { if (token && !$('appShell').hidden) loadBoard(); }, 15000);
+if (session) loadBoard();
+setInterval(() => { if (session && !$('appShell').hidden) loadBoard(); }, 15000);

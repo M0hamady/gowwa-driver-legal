@@ -17,10 +17,71 @@ const num = (v) => {
   return Number.isFinite(n) ? n : null;
 };
 
-export function mergeCaptains(drivers = [], liveCouriers = []) {
+const GENERIC_CAPTAIN_NAMES = new Set(['كابتن جوّه', 'سائق جوّه', 'مندوب جوّه', 'إدارة جوّه']);
+
+export function realCaptainName(value) {
+  const name = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  return name && !GENERIC_CAPTAIN_NAMES.has(name) ? name : null;
+}
+
+export function captainNameFrom(...sources) {
+  for (const source of sources) {
+    if (!source || typeof source !== 'object') continue;
+    const joined = [source.first_name, source.last_name]
+      .filter((part) => typeof part === 'string' && part.trim()).join(' ');
+    const candidates = [
+      source.full_name, source.name, source.driver_name, source.captain_name,
+      source.courier_name, joined,
+      source.user?.full_name, source.user?.name,
+      source.wizard_data?.full_name, source.answers?.full_name,
+      source.driver?.full_name, source.driver?.name,
+      source.captain?.full_name, source.captain?.name,
+      source.courier?.full_name, source.courier?.name,
+      source.fleet?.full_name, source.fleet?.name,
+    ];
+    for (const candidate of candidates) {
+      const name = realCaptainName(candidate);
+      if (name) return name;
+    }
+  }
+  return null;
+}
+
+export function findCaptainNameDeep(value, depth = 0) {
+  if (!value || depth > 4) return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const found = findCaptainNameDeep(item, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (typeof value !== 'object') return null;
+  const direct = captainNameFrom(value);
+  if (direct) return direct;
+  for (const item of Object.values(value)) {
+    const found = findCaptainNameDeep(item, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+export function requestCaptainName(request = {}) {
+  const acceptedBid = (request.bids || []).find((bid) => bid.accepted);
+  return captainNameFrom(acceptedBid, request)
+    || realCaptainName(request.courier_name)
+    || null;
+}
+
+export function mergeCaptains(drivers = [], liveCouriers = [], adminRows = []) {
   const liveById = new Map(liveCouriers.map((c) => [String(c.id), c]));
+  const adminById = new Map(adminRows.map((row) => [
+    String(row.fleet_id ?? row.driver_id ?? row.id), row,
+  ]));
   return drivers.map((d) => {
     const live = liveById.get(String(d.id)) || null;
+    const admin = adminById.get(String(d.id)) || null;
+    const realName = captainNameFrom(d, live, admin);
     const lat = live ? num(live.lat) : null;
     const lng = live ? num(live.lng) : null;
     const hasLocation = lat != null && lng != null;
@@ -33,7 +94,8 @@ export function mergeCaptains(drivers = [], liveCouriers = []) {
     else if (available) status = 'no_location';
     return {
       id: d.id,
-      name: d.full_name || d.name || d.first_name || 'كابتن جوّه',
+      name: realName || 'الاسم لسه ما اتسجلتش',
+      nameMissing: !realName,
       affiliation: d.affiliation || null,
       available,
       busy,
@@ -300,7 +362,8 @@ export function initials(name = '') {
 // يدوس يبعت بنفسه. مفيش إرسال تلقائي ومفيش رقم مخترع.
 
 export function whatsappMessage(captain, near = null, kind = 'auto') {
-  const first = String(captain.name || 'كابتن').trim().split(/\s+/)[0];
+  const realName = captain.nameMissing ? null : realCaptainName(captain.name);
+  const first = realName ? realName.split(/\s+/)[0] : 'كابتن';
   const zoneName = captain.zone?.zone?.name || null;
   const placeName = captain.nearestPlace?.place?.name || null;
   const where = zoneName ? `انت دلوقتي في ${zoneName}` : null;
@@ -434,6 +497,51 @@ export function guardRoute(route, authenticated) {
 export function safeReturnTo(value) {
   const route = normalizeRoute(value || '/');
   return route === LOGIN_ROUTE ? '/' : route;
+}
+
+// تسجيل الدخول مرة واحدة: الجلسة تتحفظ دايمًا في المتصفح،
+// والباك إند بيدي تجديد جلسة فبنحدّث الدخول من غير ما نطلب كلمة السر تاني.
+export const PERSISTENT_SESSION_KEY = 'gowwa-control-session-v1';
+export const PERSISTENT_RETURN_KEY = 'gowwa-control-return-v1';
+
+export function normalizePersistentSession(value) {
+  let parsed = value;
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value); } catch { parsed = null; }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const access = typeof parsed.access === 'string' ? parsed.access.trim() : '';
+  const refresh = typeof parsed.refresh === 'string' ? parsed.refresh.trim() : '';
+  if (!access && !refresh) return null;
+  return { access, refresh };
+}
+
+export function persistentSessionFromLogin(data = {}) {
+  return normalizePersistentSession({
+    access: data.access || data.token || '',
+    refresh: data.refresh || '',
+  });
+}
+
+export function accessTokenExpiryMs(access = '') {
+  const parts = String(access || '').split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+      .padEnd(Math.ceil(parts[1].length / 4) * 4, '=');
+    const payload = JSON.parse(globalThis.atob(base64));
+    return Number.isFinite(payload.exp) ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export function sessionNeedsRefresh(session, nowMs = Date.now(), skewMs = 60000) {
+  const normalized = normalizePersistentSession(session);
+  if (!normalized?.refresh) return false;
+  if (!normalized.access) return true;
+  const expiresAt = accessTokenExpiryMs(normalized.access);
+  return expiresAt == null || expiresAt <= nowMs + skewMs;
 }
 
 // حالات الطلبات الحقيقية من الباك إند، مترجمة ومجمعة للعرض بس.

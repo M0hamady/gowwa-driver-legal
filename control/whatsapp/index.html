@@ -10,7 +10,7 @@
 <body>
 
 <!-- شاشة الدخول لوحدها: مفيش بيانات ولا خريطة ولا منيو قبل الدخول -->
-<section id="loginView" class="login-page" hidden>
+<section id="loginView" class="login-page">
   <div class="login-art" aria-hidden="true">
     <div class="login-orbit"><span class="login-scooter">🛵</span></div>
     <strong>جوّه</strong>
@@ -28,7 +28,7 @@
     </label>
     <p id="loginError" class="error" hidden></p>
     <button class="btn green big" type="submit" id="loginBtn">دخول ←</button>
-    <small class="login-safe">🔒 بياناتك محمية وآمنة</small>
+    <small class="login-safe">🔒 تسجيل الدخول مرة واحدة، والجلسة محفوظة دايمًا على الجهاز ده</small>
   </form>
 </section>
 
@@ -215,7 +215,7 @@
         <section class="settings-grid">
           <article class="card settings-card">
             <h2>الجلسة والدخول</h2>
-            <p>اللوحة محمية: أي قسم من غير دخول يرجع لشاشة الدخول، وبعد الدخول ترجع لنفس القسم. الجلسة المنتهية تخرجك بصراحة.</p>
+            <p>تسجيل الدخول مرة واحدة والجلسة محفوظة دايمًا على الجهاز ده: افتح اللوحة أو حدّثها أو اقفلها وافتحها وهتدخل على طول. مش هتخرج غير بزرار الخروج، أو لو الباك إند رفض الجلسة فعلًا وساعتها هترجع لنفس القسم بعد الدخول.</p>
             <div class="kv"><span>آخر تحديث للبيانات</span><strong id="settingsLastUpdate">لسه ما اتسجلتش</strong></div>
             <button id="settingsLogout" class="btn danger" type="button">خروج من اللوحة</button>
           </article>
@@ -239,7 +239,7 @@
   </div>
 </div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script async src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onload="window.dispatchEvent(new Event('gowwa-leaflet-ready'))"></script>
 <script type="module" src="../app.js"></script>
 </body>
 </html>
