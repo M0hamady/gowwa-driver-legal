@@ -1,0 +1,41 @@
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,'Segoe UI',Tahoma,sans-serif;background:#f4f7f2;color:#123524}
+.topbar{display:flex;align-items:center;gap:24px;padding:10px 18px;background:#fff;border-bottom:1px solid #dce8d8;position:sticky;top:0;z-index:1000}
+.brand{display:flex;gap:10px;align-items:center}.brand-mark{background:#0b5d3b;color:#fff;border-radius:12px;padding:8px;font-size:20px}
+.brand strong{display:block;font-size:19px}.brand small{color:#5b7263}
+.topnav{display:flex;gap:8px;margin-inline-start:auto}.topnav span{padding:8px 14px;border-radius:999px;color:#33513f}.topnav .on{background:#ffd60a;font-weight:700}
+.top-actions{display:flex;gap:8px;align-items:center}.muted{color:#6b8272;font-size:13px}
+.btn{border:1px solid #b9d2bd;background:#fff;border-radius:12px;padding:9px 16px;cursor:pointer;font:inherit}
+.btn.primary{background:#0b5d3b;color:#fff;border-color:#0b5d3b;font-weight:700}.btn.big{width:100%;padding:13px;font-size:16px}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.login-wrap{display:grid;place-items:center;min-height:80vh;padding:20px}
+.login-card{background:#fff;border:1px solid #dce8d8;border-radius:20px;padding:28px;width:min(420px,100%);box-shadow:0 12px 32px rgba(11,93,59,.10)}
+.login-card label{display:block;margin:14px 0;font-weight:600}.login-card input{width:100%;margin-top:6px;padding:12px;border:1px solid #b9d2bd;border-radius:12px;font:inherit}
+.error{color:#b42318;background:#fef3f2;border:1px solid #fecdca;padding:10px 14px;border-radius:12px}
+main{padding:14px 18px}
+.stats{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:12px}
+.stat{background:#fff;border:1px solid #dce8d8;border-radius:16px;padding:14px}.stat b{font-size:30px;display:block}.stat span{color:#33513f;font-weight:600}.stat small{color:#6b8272;display:block}
+.board{display:grid;grid-template-columns:340px 1fr 340px;gap:12px;align-items:stretch}
+.panel{background:#fff;border:1px solid #dce8d8;border-radius:16px;padding:14px;max-height:calc(100vh - 210px);overflow:auto}
+.panel-head h2{margin:0}.panel-head small{color:#6b8272}
+.filters{display:flex;gap:6px;margin:12px 0}.chip{border:1px solid #b9d2bd;background:#fff;border-radius:999px;padding:7px 14px;cursor:pointer;font:inherit}.chip.on{background:#0b5d3b;color:#fff;font-weight:700}
+.search{width:100%;padding:10px;border:1px solid #b9d2bd;border-radius:12px;font:inherit;margin-bottom:10px}
+.captain{border:1px solid #e2ecdf;border-radius:14px;padding:12px;margin-bottom:8px;cursor:pointer;background:#fff;text-align:start;width:100%;font:inherit}
+.captain:hover,.captain.selected{border-color:#0b5d3b;background:#eef7ee}
+.captain .row{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.tag{font-size:12px;border-radius:999px;padding:2px 9px;background:#e8f2e8;color:#0b5d3b;font-weight:700}.tag.unknown{background:#f1f1ee;color:#6b7263}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-inline-end:5px}
+.captain small{color:#5b7263;display:block;margin-top:4px}
+.map-wrap{position:relative;border-radius:16px;overflow:hidden;border:1px solid #dce8d8;min-height:560px}
+#map{position:absolute;inset:0;background:#eef3ea}
+.leaflet-tile-pane{filter:brightness(1.08) saturate(.75)}
+.legend{position:absolute;bottom:14px;inset-inline-start:14px;z-index:600;background:rgba(255,255,255,.95);border-radius:14px;padding:12px 14px;display:grid;gap:5px;font-size:13px}
+.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-inline-end:6px}
+.pin{width:34px;height:34px;border-radius:50% 50% 50% 4px;transform:rotate(-45deg);border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.25);display:grid;place-items:center}
+.pin span{transform:rotate(45deg);font-size:15px}
+.empty{color:#6b8272;padding:18px 6px;line-height:1.7}
+.detail-head{background:#0b5d3b;color:#fff;border-radius:14px;padding:16px;margin:-2px -2px 12px}
+.detail-head h2{margin:0 0 4px}.kv{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eef3ea}
+.nearest{background:#fffbe6;border:1px solid #ffe58a;border-radius:14px;padding:14px;margin:12px 0}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.note{color:#6b8272;font-size:13px;line-height:1.7}
+@media(max-width:1100px){.board{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,1fr)}.map-wrap{min-height:420px}.panel{max-height:none}.topnav{display:none}}

@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>توصيل جوّه — لوحة تحكم الأدمن</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="brand-mark">🛵</span><div><strong>توصيل جوّه</strong><small>لوحة تحكم الأدمن</small></div></div>
+  <nav class="topnav"><span class="on">📍 الخريطة</span><span>الكباتن</span><span>الطلبات</span></nav>
+  <div class="top-actions"><span id="lastUpdate" class="muted"></span><button id="refreshBtn" class="btn ghost" hidden>حدّث</button><button id="logoutBtn" class="btn ghost" hidden>خروج</button></div>
+</header>
+
+<section id="loginView" class="login-wrap">
+  <form id="loginForm" class="login-card">
+    <h1>دخول الأدمن</h1>
+    <p>سجّل برقمك وكلمة السر عشان تشوف الكباتن الشغالين ولوكيشنهم.</p>
+    <label>رقم الموبايل<input id="phone" inputmode="tel" autocomplete="username" required placeholder="01xxxxxxxxx"></label>
+    <label>كلمة السر<input id="password" type="password" autocomplete="current-password" required></label>
+    <p id="loginError" class="error" hidden></p>
+    <button class="btn primary big" type="submit" id="loginBtn">دخول</button>
+  </form>
+</section>
+
+<main id="boardView" hidden>
+  <section class="stats" id="stats"></section>
+  <section class="board">
+    <aside class="panel captains-panel">
+      <div class="panel-head"><h2>الكباتن</h2><small>التابعين والأحرار</small></div>
+      <div class="filters" role="tablist">
+        <button data-filter="all" class="chip on">الكل</button>
+        <button data-filter="affiliated" class="chip">التابعين</button>
+        <button data-filter="free" class="chip">الأحرار</button>
+      </div>
+      <input id="search" class="search" placeholder="ابحث باسم الكابتن…">
+      <div id="captainList" class="captain-list"></div>
+    </aside>
+    <section class="map-wrap">
+      <div id="map"></div>
+      <div class="legend">
+        <strong>حالة الكابتن</strong>
+        <span><i style="background:#1a9e54"></i>متاح</span>
+        <span><i style="background:#2563eb"></i>في أوردر</span>
+        <span><i style="background:#d97706"></i>شغال واللوكيشن مقفول</span>
+        <span><i style="background:#9ca3af"></i>مش شغال</span>
+      </div>
+    </section>
+    <aside class="panel detail-panel" id="detailPanel">
+      <div class="empty">دوس على أي كابتن عشان تشوف حالته وأقرب طلب له.</div>
+    </aside>
+  </section>
+  <p id="boardError" class="error" hidden></p>
+</main>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
