@@ -393,3 +393,104 @@ export function findPhoneDeep(value, depth = 0) {
   }
   return null;
 }
+
+// ---- روتس لوحة الإدارة المحمية والمنيو ----
+export const ROUTES = [
+  { path: '/', id: 'overview', label: 'نظرة عامة', icon: '▦' },
+  { path: '/map', id: 'map', label: 'الخريطة الحية', icon: '📍' },
+  { path: '/captains', id: 'captains', label: 'الكباتن', icon: '👥' },
+  { path: '/orders', id: 'orders', label: 'الطلبات', icon: '📋' },
+  { path: '/areas', id: 'areas', label: 'المناطق والأسعار', icon: '🗺️' },
+  { path: '/whatsapp', id: 'whatsapp', label: 'رسائل واتساب', icon: '💬' },
+  { path: '/settings', id: 'settings', label: 'الإعدادات', icon: '⚙️' },
+];
+export const LOGIN_ROUTE = '/login';
+
+export function normalizeRoute(value = '/') {
+  let path = String(value || '/').split('?')[0].split('#')[0];
+  if (!path.startsWith('/')) path = `/${path}`;
+  path = path.replace(/\/+$/, '') || '/';
+  if (path === LOGIN_ROUTE) return LOGIN_ROUTE;
+  return ROUTES.some((r) => r.path === path) ? path : '/';
+}
+
+export function routeFromPathname(pathname = '/', basePath = '') {
+  let path = String(pathname || '/');
+  if (basePath && path.startsWith(basePath)) path = path.slice(basePath.length) || '/';
+  return normalizeRoute(path);
+}
+
+export function guardRoute(route, authenticated) {
+  const target = normalizeRoute(route);
+  if (!authenticated && target !== LOGIN_ROUTE) {
+    return { route: LOGIN_ROUTE, returnTo: target, redirected: true };
+  }
+  if (authenticated && target === LOGIN_ROUTE) {
+    return { route: '/', returnTo: null, redirected: true };
+  }
+  return { route: target, returnTo: null, redirected: false };
+}
+
+export function safeReturnTo(value) {
+  const route = normalizeRoute(value || '/');
+  return route === LOGIN_ROUTE ? '/' : route;
+}
+
+// حالات الطلبات الحقيقية من الباك إند، مترجمة ومجمعة للعرض بس.
+export const ORDER_STATUS_AR = {
+  open: 'مستني كابتن',
+  assigned: 'تم الإسناد',
+  store_handed: 'استلم ومتحرك',
+  courier_arrived: 'وصل للعميل',
+  driver_arrived: 'وصل للعميل',
+  passenger_boarded: 'العميل ركب',
+  ride_finished: 'المشوار خلص',
+  customer_received: 'العميل استلم',
+  collected: 'تم التحصيل',
+  problem_reported: 'مشكلة أثناء التوصيل',
+  returning_to_store: 'راجع للمحل',
+  returned_to_store: 'المحل استلم الإرجاع',
+  cancelled: 'ملغي',
+};
+
+export function orderGroup(request = {}) {
+  if (request.status === 'open') return 'waiting';
+  if (['customer_received', 'collected', 'ride_finished', 'returned_to_store', 'cancelled'].includes(request.status)) return 'done';
+  return 'active';
+}
+
+export function filterOrders(requests = [], group = 'waiting') {
+  if (group === 'all') return requests;
+  return requests.filter((r) => orderGroup(r) === group);
+}
+
+// تكبير الخريطة: الزوم يفضل جوه حدود الخريطة، والحالة والطلب المختار ما يتغيروش.
+export function clampZoom(current, delta, min = 3, max = 19) {
+  const next = Number(current || min) + Number(delta || 0);
+  return Math.min(max, Math.max(min, next));
+}
+
+
+// تحكم اللي يظهر على الخريطة: كل طبقة لوحدها، والاختيار يتحفظ ويرجع زي ما هو.
+export const MAP_LAYER_KEYS = ['landmarks', 'gates', 'zones', 'captains', 'orders'];
+export const DEFAULT_MAP_LAYERS = Object.freeze({
+  landmarks: true, gates: true, zones: true, captains: true, orders: true,
+});
+
+export function normalizeMapLayers(value) {
+  let parsed = value;
+  if (typeof value === 'string') {
+    try { parsed = JSON.parse(value); } catch { parsed = null; }
+  }
+  const source = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  return Object.fromEntries(MAP_LAYER_KEYS.map((key) => [
+    key,
+    typeof source[key] === 'boolean' ? source[key] : DEFAULT_MAP_LAYERS[key],
+  ]));
+}
+
+export function toggleMapLayer(layers, key) {
+  const current = normalizeMapLayers(layers);
+  if (!MAP_LAYER_KEYS.includes(key)) return current;
+  return { ...current, [key]: !current[key] };
+}

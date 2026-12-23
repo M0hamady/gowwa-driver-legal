@@ -5,6 +5,9 @@ import {
   captainInZone, requestInZone, zoneSummaries, initials,
   STATUS_AR, STATUS_COLOR, NOT_RECORDED,
   whatsappMessage, whatsappKinds, whatsappLink, findPhoneDeep,
+  ROUTES, LOGIN_ROUTE, normalizeRoute, routeFromPathname, guardRoute, safeReturnTo,
+  ORDER_STATUS_AR, filterOrders, clampZoom,
+  normalizeMapLayers, toggleMapLayer,
 } from './logic.js';
 
 const API = 'https://gowwa-backend.vercel.app';
@@ -12,6 +15,9 @@ const $ = (id) => document.getElementById(id);
 let token = sessionStorage.getItem('gowwa-control-token') || '';
 let captains = [];
 let waiting = [];
+let allRequests = [];
+let orderFilter = 'waiting';
+let currentRoute = '/';
 let zones = [];
 let landmarks = [];
 let filter = 'all';
@@ -27,8 +33,12 @@ let zoneLayer = null;
 let placeLayer = null;
 let requestLayer = null;
 let routeLayer = null;
-let showZones = true;
-let showPlaces = true;
+const MAP_LAYERS_STORAGE_KEY = 'gowwa-control-map-layers-v1';
+function loadMapLayers() {
+  try { return normalizeMapLayers(localStorage.getItem(MAP_LAYERS_STORAGE_KEY)); }
+  catch { return normalizeMapLayers(null); }
+}
+let mapLayers = loadMapLayers();
 let lastLoadedAt = null;
 
 async function api(path, options = {}) {
@@ -51,6 +61,79 @@ function esc(s) {
 
 function query() { return $('globalSearch').value.trim(); }
 
+const PAGE_META = {
+  '/': ['نظرة عامة', 'ملخص عمليات التوصيل دلوقتي'],
+  '/map': ['الخريطة الحية', 'الكباتن والطلبات والمناطق والبوابات لحظة بلحظة'],
+  '/captains': ['الكباتن', 'مين شغال ومين متاح ولوكيشنه فين'],
+  '/orders': ['الطلبات', 'مستنية وشغالة وخلصت بمنين لفين'],
+  '/areas': ['المناطق والأسعار', 'داتا المناطق وأسعارها من الباك إند'],
+  '/whatsapp': ['رسائل واتساب', 'رسالة جاهزة حسب أحدث حالة، وانت اللي تبعت بنفسك'],
+  '/settings': ['الإعدادات', 'الجلسة والتحديث واللي لسه ناقص بصراحة'],
+};
+
+function basePath() {
+  const path = window.location.pathname;
+  const controlAt = path.indexOf('/control');
+  if (controlAt >= 0) return path.slice(0, controlAt + '/control'.length);
+  for (const route of [...ROUTES.map((r) => r.path), LOGIN_ROUTE]) {
+    if (route !== '/' && (path === route || path.endsWith(route))) return path.slice(0, -route.length);
+  }
+  return path.replace(/\/+$/, '');
+}
+
+function routeUrl(route) {
+  const base = basePath();
+  return route === '/' ? `${base}/` : `${base}${route}`;
+}
+
+function navigate(route, replace = false) {
+  const target = normalizeRoute(route);
+  const guarded = guardRoute(target, Boolean(token));
+  if (!token && guarded.returnTo) sessionStorage.setItem('gowwa-control-return', guarded.returnTo);
+  const url = routeUrl(guarded.route);
+  if (replace) history.replaceState({}, '', url); else history.pushState({}, '', url);
+  renderRoute(guarded.route);
+}
+
+function renderMenu() {
+  $('sideNav').innerHTML = ROUTES.map((r) => `
+    <a class="side-link ${currentRoute === r.path ? 'on' : ''}" href="${routeUrl(r.path)}"
+       data-route="${r.path}" ${currentRoute === r.path ? 'aria-current="page"' : ''}>
+      <span aria-hidden="true">${r.icon}</span>${r.label}
+      ${r.path === '/orders' && waiting.length ? `<b class="side-count">${waiting.length}</b>` : ''}
+    </a>`).join('');
+  document.querySelectorAll('[data-route]').forEach((el) => el.addEventListener('click', (e) => {
+    e.preventDefault();
+    closeDrawer();
+    navigate(el.dataset.route);
+  }));
+}
+
+function openDrawer() { $('sidebar').classList.add('open'); $('menuScrim').hidden = false; }
+function closeDrawer() { $('sidebar').classList.remove('open'); $('menuScrim').hidden = true; }
+
+function renderRoute(route) {
+  const guarded = guardRoute(route, Boolean(token));
+  if (!token && guarded.returnTo) sessionStorage.setItem('gowwa-control-return', guarded.returnTo);
+  currentRoute = guarded.route;
+  const isLogin = currentRoute === LOGIN_ROUTE;
+  $('loginView').hidden = !isLogin;
+  $('appShell').hidden = isLogin;
+  if (isLogin) return;
+  const meta = PAGE_META[currentRoute] || PAGE_META['/'];
+  $('pageTitle').textContent = meta[0];
+  $('pageSubtitle').textContent = meta[1];
+  document.title = `${meta[0]} — لوحة إدارة التوصيل`;
+  const activeId = ROUTES.find((r) => r.path === currentRoute)?.id || 'overview';
+  document.querySelectorAll('.page').forEach((page) => { page.hidden = page.dataset.page !== activeId; });
+  renderMenu();
+  if (activeId === 'overview' || activeId === 'map') {
+    moveMapTo(activeId);
+    renderMap();
+    setTimeout(() => { if (map) { map.invalidateSize(); renderMap(); } }, 60);
+  }
+}
+
 function visibleCaptains() {
   let rows = filterCaptains(captains, filter).filter((c) => captainInZone(c, zoneFilter));
   const q = query();
@@ -62,6 +145,16 @@ function visibleCaptains() {
 
 function visibleWaiting() {
   let rows = waiting.filter((r) => requestInZone(r, zoneFilter));
+  const q = query();
+  if (q) rows = rows.filter((r) =>
+    String(r.id).includes(q) || (r.route_label_ar || '').includes(q) ||
+    (r.pickup_text || '').includes(q) || (r.dropoff_text || '').includes(q) ||
+    (r.origin_label_ar || '').includes(q) || (r.destination_label_ar || '').includes(q));
+  return rows;
+}
+
+function visibleOrders() {
+  let rows = filterOrders(allRequests, orderFilter).filter((r) => requestInZone(r, zoneFilter));
   const q = query();
   if (q) rows = rows.filter((r) =>
     String(r.id).includes(q) || (r.route_label_ar || '').includes(q) ||
@@ -165,9 +258,59 @@ function renderList() {
     el.addEventListener('click', () => selectCaptain(el.dataset.id, true)));
 }
 
+function moveMapTo(pageId) {
+  const wrap = $('mapWrap');
+  const slot = pageId === 'overview' ? $('overviewMapSlot') : $('mapPageSlot');
+  if (wrap && slot && wrap.parentElement !== slot) slot.appendChild(wrap);
+  if (wrap) wrap.classList.toggle('overview-map', pageId === 'overview');
+}
+
+function setFullscreenButton() {
+  const btn = $('fullscreenMap');
+  if (!btn) return;
+  const expanded = document.fullscreenElement === $('mapWrap') || $('mapWrap').classList.contains('map-expanded');
+  btn.textContent = expanded ? '×' : '⛶';
+  btn.title = expanded ? 'اطوي الخريطة وارجع' : 'تكبير الخريطة بملء الشاشة';
+  btn.setAttribute('aria-label', btn.title);
+}
+
+async function toggleMapFullscreen() {
+  const wrap = $('mapWrap');
+  if (!wrap) return;
+  try {
+    if (document.fullscreenElement === wrap) await document.exitFullscreen();
+    else if (wrap.classList.contains('map-expanded')) wrap.classList.remove('map-expanded');
+    else if (wrap.requestFullscreen) await wrap.requestFullscreen();
+    else wrap.classList.add('map-expanded');
+  } catch {
+    wrap.classList.toggle('map-expanded');
+  }
+  setFullscreenButton();
+  setTimeout(() => { if (map) { map.invalidateSize(); renderMap(); } }, 80);
+}
+
+function renderMapLayerControls() {
+  document.querySelectorAll('[data-map-layer]').forEach((btn) => {
+    const on = mapLayers[btn.dataset.mapLayer] !== false;
+    btn.classList.toggle('on', on);
+    btn.classList.toggle('off', !on);
+    btn.setAttribute('aria-pressed', String(on));
+    btn.title = `${btn.dataset.layerLabel}: ${on ? 'شغال، دوس للإخفاء' : 'مقفول، دوس للإظهار'}`;
+    const state = btn.querySelector('.layer-state');
+    if (state) state.textContent = on ? 'شغال' : 'مقفول';
+  });
+}
+
+function setMapLayer(key) {
+  mapLayers = toggleMapLayer(mapLayers, key);
+  try { localStorage.setItem(MAP_LAYERS_STORAGE_KEY, JSON.stringify(mapLayers)); } catch {}
+  renderMapLayerControls();
+  renderMap();
+}
+
 function ensureMap() {
   if (map || !window.L) return;
-  map = L.map('map', { zoomControl: true }).setView([29.955, 31.58], 13);
+  map = L.map('map', { zoomControl: false }).setView([29.955, 31.58], 13);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     attribution: '© OpenStreetMap', maxZoom: 19,
   }).addTo(map);
@@ -184,7 +327,7 @@ function renderMap() {
   [captainLayer, zoneLayer, placeLayer, requestLayer, routeLayer].forEach((l) => l && l.clearLayers());
   const points = [];
 
-  if (showZones) {
+  if (mapLayers.zones) {
     for (const z of zones) {
       const active = zoneFilter === z.slug;
       if (z.polygon.length >= 3) {
@@ -204,8 +347,9 @@ function renderMap() {
     }
   }
 
-  if (showPlaces) {
-    for (const p of landmarks) {
+  for (const p of landmarks) {
+    const isGate = p.category === 'gate';
+    if ((isGate && !mapLayers.gates) || (!isGate && !mapLayers.landmarks)) continue;
       const icon = L.divIcon({
         className: '',
         html: `<div class="place-pin ${p.category === 'gate' ? 'gate' : ''}">${p.category === 'gate' ? '🚪' : '📍'}</div>`,
@@ -213,12 +357,11 @@ function renderMap() {
       });
       L.marker([p.lat, p.lng], { icon }).addTo(placeLayer)
         .bindTooltip(`${esc(p.name)} · ${esc(p.categoryAr)}${p.zone ? ` · ${esc(p.zone.name)}` : ''}`, { direction: 'top' });
-    }
   }
 
   const featured = featuredRequest();
   const active = activeRequest();
-  for (const r of visibleWaiting()) {
+  for (const r of mapLayers.orders ? visibleWaiting() : []) {
     const route = requestRoute(r);
     const isFeatured = featured && String(featured.request.id) === String(r.id);
     const isActive = active && String(active.id) === String(r.id);
@@ -260,7 +403,7 @@ function renderMap() {
     }
   }
 
-  for (const c of visibleCaptains()) {
+  for (const c of mapLayers.captains ? visibleCaptains() : []) {
     if (c.lat == null || c.lng == null) continue;
     const first = c.name.trim().split(/\s+/)[0];
     const icon = L.divIcon({
@@ -276,7 +419,7 @@ function renderMap() {
 
   const selected = captains.find((c) => String(c.id) === String(selectedId));
   const near = selected ? nearestWaitingRequest(selected, visibleWaiting()) : null;
-  if (selected && near && selected.lat != null) {
+  if (mapLayers.captains && mapLayers.orders && selected && near && selected.lat != null) {
     const r = near.request;
     const pickup = [Number(r.pickup_lat), Number(r.pickup_lng)];
     L.polyline([[selected.lat, selected.lng], pickup], {
@@ -290,6 +433,7 @@ function renderMap() {
     map.fitBounds(points, { padding: [45, 45], maxZoom: 15 });
     renderMap.fitted = true;
   }
+  renderMapLayerControls();
   $('mapUpdated').textContent = lastLoadedAt
     ? `آخر تحديث ${lastLoadedAt.toLocaleTimeString('ar-EG')}` : '';
   renderRequestMapCard();
@@ -326,21 +470,21 @@ function selectRequest(id, focusMap) {
   if (!r || !map) return;
   const route = requestRoute(r);
   if (focusMap) {
-    document.querySelector('.map-wrap')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    
     if (route.hasRoute) map.fitBounds([route.pickup, route.dropoff], { padding: [70, 70], maxZoom: 16 });
     else if (route.pickup || route.dropoff) map.setView(route.pickup || route.dropoff, Math.max(map.getZoom(), 15));
   }
 }
 
 function renderRequests() {
-  const rows = visibleWaiting();
+  const rows = visibleOrders();
   $('requestCount').textContent = `${rows.length} طلب`;
-  if (!waiting.length) {
-    $('requestList').innerHTML = `<div class="empty">مفيش طلبات مستنية دلوقتي. أول ما ييجي طلب مفتوح هيظهر هنا بمنطقته وسعره.</div>`;
+  if (!allRequests.length) {
+    $('requestList').innerHTML = `<div class="empty">لسه ما اتسجلتش طلبات في الحساب ده.</div>`;
     return;
   }
   if (!rows.length) {
-    $('requestList').innerHTML = `<div class="empty">مفيش طلب مستني مطابق للبحث أو المنطقة دي.</div>`;
+    $('requestList').innerHTML = `<div class="empty">مفيش طلبات في القسم ده مطابقة للبحث أو المنطقة دي.</div>`;
     return;
   }
   const featured = featuredRequest();
@@ -360,7 +504,7 @@ function renderRequests() {
         <span class="request-meta">
           <span>من ${esc(r.origin_label_ar || NOT_RECORDED)}</span>
           <span>إلى ${esc(r.destination_label_ar || NOT_RECORDED)}</span>
-          <span>${(r.bids || []).length} عرض وصل</span>
+          <span>${esc(ORDER_STATUS_AR[r.status] || 'حالة مش واضحة')}</span><span>${(r.bids || []).length} عرض وصل</span>${r.courier_name ? `<span>الكابتن: ${esc(r.courier_name)}</span>` : ''}
           ${route.km != null ? `<span>طريق الطلب ${distanceLabel(route.km)}</span>` : ''}
           ${isFeatured && featured.reason === 'nearest'
             ? `<span>الأقرب لـ${esc(featured.captain.name)} · ${distanceLabel(featured.km)}</span>`
@@ -374,7 +518,7 @@ function renderRequests() {
     </button>`;
   }).join('');
   document.querySelectorAll('.request-card').forEach((el) =>
-    el.addEventListener('click', () => selectRequest(el.dataset.requestId, true)));
+    el.addEventListener('click', () => { selectedRequestId = el.dataset.requestId; navigate('/map'); selectRequest(selectedRequestId, true); }));
 }
 
 function renderZones() {
@@ -456,37 +600,117 @@ function renderDetail() {
         <div class="request-meta"><span>${esc(r.price_egp || '—')} جنيه</span><span>${distanceLabel(near.km)}</span><span>${esc(r.route_label_ar || '')}</span></div>`
         : `<p class="note">${waiting.length ? 'مفيش طلب مستني له مكان استلام مرسوم قريب منه في الفلتر الحالي.' : 'مفيش طلبات مستنية دلوقتي.'}</p>`}
     </div>
-    <div class="whatsapp-box">
-      <h3>💬 رسالة واتساب جاهزة</h3>
-      <small>بتتبني من أحدث حالة وطلب، وانت اللي تدوس تبعت بنفسك. مفيش إرسال تلقائي.</small>
-      <div class="message-kinds">${whatsappKinds(c, near).map((k) =>
-        `<button class="message-kind ${messageKind === k.id ? 'on' : ''}" data-kind="${k.id}">${k.label}</button>`).join('')}</div>
-      <textarea id="whatsappText" rows="7" readonly>${esc(whatsappMessage(c, near, messageKind))}</textarea>
-      <div class="actions two">
-        ${whatsappLink(selectedPhone || c.phone, whatsappMessage(c, near, messageKind))
-          ? `<a class="btn whatsapp" target="_blank" rel="noopener" href="${whatsappLink(selectedPhone || c.phone, whatsappMessage(c, near, messageKind))}">ابعت واتساب بنفسك</a>`
-          : `<button class="btn whatsapp" disabled title="رقم الكابتن مش جاي من الباك إند">ابعت واتساب بنفسك</button>`}
-        <button class="btn" id="copyWhatsapp" type="button">انسخ الرسالة</button>
-      </div>
-      <p class="note">${selectedPhone || c.phone
-        ? 'الزرار بيفتح واتساب بالرسالة جاهزة، وانت اللي تدوس إرسال.'
-        : `رقم الكابتن ${NOT_RECORDED} من الباك إند لسه، فزرار الواتساب واقف بصراحة والرسالة جاهزة للنسخ لحد ما الرقم ييجي في نقطة الكباتن أو تفاصيل الأدمن.`}</p>
+    <div class="actions">
+      <button class="btn whatsapp" id="detailWhatsapp" type="button">💬 رسالة واتساب حسب أحدث حالة</button>
     </div>
     <div class="actions">
       <button class="btn gold" disabled title="نقطة التعيين المباشر لسه مش موجودة في الباك إند">✓ تعيين مباشر</button>
       <button class="btn" disabled title="رقم الكابتن مش بييجي في نقطة الكباتن الحالية">📞 كلم الكابتن</button>
     </div>
     <p class="note">التعيين المباشر وتصنيف التابع/الحر لسه مش موجودين في نقاط الباك إند الحالية، فزرار التعيين واقف بصراحة لحد ما النقطة تتضاف.</p>`;
+  const detailWhatsapp = $('detailWhatsapp');
+  if (detailWhatsapp) detailWhatsapp.addEventListener('click', () => navigate('/whatsapp'));
+  renderRates();
+}
+
+function renderOverview() {
+  const featured = featuredRequest();
+  const r = featured?.request;
+  $('overviewFeatured').innerHTML = r ? `
+    <div class="overview-featured">
+      <strong>طلب #${r.id} · ${esc(requestZonesLabel(r))}</strong>
+      <p><b>منين:</b> ${esc(r.pickup_text || NOT_RECORDED)}</p>
+      <p><b>لفين:</b> ${esc(r.dropoff_text || NOT_RECORDED)}</p>
+      <div class="request-meta"><span>${esc(r.price_egp || '—')} جنيه</span>
+      ${featured.reason === 'nearest' ? `<span>الأقرب لـ${esc(featured.captain.name)} · ${distanceLabel(featured.km)}</span>` : '<span>أحدث طلب مستني</span>'}</div>
+      <button class="btn gold" type="button" id="overviewOpenMap">شوف مكانه وطريقه على الخريطة</button>
+    </div>` : `<div class="empty">مفيش طلب مستني دلوقتي. أول ما ييجي طلب هيبان هنا بمكانه وطريقه.</div>`;
+  const openMap = $('overviewOpenMap');
+  if (openMap) openMap.addEventListener('click', () => { selectedRequestId = r.id; navigate('/map'); selectRequest(r.id, true); });
+
+  const available = captains.filter((c) => c.status === 'available').slice(0, 5);
+  $('overviewCaptains').innerHTML = available.length ? available.map((c) => `
+    <button class="mini-captain" type="button" data-overview-captain="${c.id}">
+      <span class="avatar mini ${c.status}">${esc(initials(c.name))}</span>
+      <span><strong>${esc(c.name)}</strong><small>${esc(zoneText(c))} · ${esc(placeText(c))}</small></span>
+      <span class="tag">متاح</span>
+    </button>`).join('') : `<div class="empty">مفيش كابتن متاح ولوكيشنه مفتوح دلوقتي.</div>`;
+  document.querySelectorAll('[data-overview-captain]').forEach((el) => el.addEventListener('click', () => {
+    selectCaptain(el.dataset.overviewCaptain, false); navigate('/captains');
+  }));
+
+  const latest = allRequests.slice(0, 5);
+  $('overviewOrders').innerHTML = latest.length ? `
+    <div class="orders-table">${latest.map((o) => `
+      <button type="button" data-overview-order="${o.id}">
+        <span><b>#${o.id}</b><small>${o.created_at ? new Date(o.created_at).toLocaleString('ar-EG') : NOT_RECORDED}</small></span>
+        <span>${esc(requestZonesLabel(o))}<small>${esc(o.pickup_text || NOT_RECORDED)} ← ${esc(o.dropoff_text || NOT_RECORDED)}</small></span>
+        <span class="tag ${o.status === 'open' ? 'free' : ''}">${esc(ORDER_STATUS_AR[o.status] || 'حالة مش واضحة')}</span>
+        <b>${esc(o.price_egp || '—')} جنيه</b>
+      </button>`).join('')}</div>`
+    : `<div class="empty">لسه ما اتسجلتش طلبات في الحساب ده.</div>`;
+  document.querySelectorAll('[data-overview-order]').forEach((el) => el.addEventListener('click', () => {
+    selectedRequestId = el.dataset.overviewOrder; navigate('/map'); selectRequest(selectedRequestId, true);
+  }));
+}
+
+function renderWhatsapp() {
+  const rows = visibleCaptains();
+  $('whatsappCaptainList').innerHTML = rows.length ? rows.map((c) => `
+    <button class="captain ${String(c.id) === String(selectedId) ? 'selected' : ''}" data-whatsapp-captain="${c.id}" type="button">
+      <span class="avatar ${c.status}">${esc(initials(c.name))}</span>
+      <span><span class="name">${esc(c.name)}</span>
+      <small><i class="dot" style="background:${STATUS_COLOR[c.status]}"></i>${STATUS_AR[c.status]} · اللوكيشن ${c.locationOpen ? 'مفتوح' : 'مقفول'}</small>
+      <small>📍 ${esc(zoneText(c))}</small></span>
+    </button>`).join('') : `<div class="empty">مفيش كابتن مطابق دلوقتي.</div>`;
+  document.querySelectorAll('[data-whatsapp-captain]').forEach((el) =>
+    el.addEventListener('click', () => selectCaptain(el.dataset.whatsappCaptain, false)));
+
+  const c = captains.find((x) => String(x.id) === String(selectedId));
+  if (!c) {
+    $('whatsappPanel').innerHTML = `<div class="empty">اختار كابتن عشان تجهز رسالة واتساب حسب أحدث حالة وطلب، وانت اللي تبعت بنفسك.</div>`;
+    return;
+  }
+  const near = nearestWaitingRequest(c, visibleWaiting());
+  const message = whatsappMessage(c, near, messageKind);
+  const link = whatsappLink(selectedPhone || c.phone, message);
+  $('whatsappPanel').innerHTML = `
+    <div class="detail-hero">
+      <span class="avatar ${c.status}">${esc(initials(c.name))}</span>
+      <div><h2>${esc(c.name)}</h2>
+      <small>${STATUS_AR[c.status]} · اللوكيشن ${c.locationOpen ? 'مفتوح' : 'مقفول'} · ${esc(zoneText(c))}</small>
+      <small>${near ? `أقرب طلب #${near.request.id} على بعد ${distanceLabel(near.km)}` : 'مفيش طلب مستني قريب منه دلوقتي'}</small></div>
+    </div>
+    <div class="whatsapp-box flush">
+      <h3>💬 رسالة واتساب جاهزة</h3>
+      <small>بتتبني من أحدث حالة وطلب وبتتحدث مع تحديث اللوحة، وانت اللي تدوس تبعت بنفسك. مفيش إرسال تلقائي.</small>
+      <div class="message-kinds">${whatsappKinds(c, near).map((k) =>
+        `<button class="message-kind ${messageKind === k.id ? 'on' : ''}" data-kind="${k.id}" type="button">${k.label}</button>`).join('')}</div>
+      <textarea id="whatsappText" rows="8" readonly>${esc(message)}</textarea>
+      <div class="actions two">
+        ${link ? `<a class="btn whatsapp" target="_blank" rel="noopener" href="${link}">ابعت واتساب بنفسك</a>`
+          : `<button class="btn whatsapp" disabled title="رقم الكابتن مش جاي من الباك إند" type="button">ابعت واتساب بنفسك</button>`}
+        <button class="btn" id="copyWhatsapp" type="button">انسخ الرسالة</button>
+      </div>
+      <p class="note">${selectedPhone || c.phone
+        ? 'الزرار بيفتح واتساب بالرسالة جاهزة، وانت اللي تدوس إرسال.'
+        : `رقم الكابتن ${NOT_RECORDED} من الباك إند لسه، فزرار الواتساب واقف بصراحة والرسالة جاهزة للنسخ.`}</p>
+    </div>`;
   document.querySelectorAll('.message-kind').forEach((el) => el.addEventListener('click', () => {
-    messageKind = el.dataset.kind;
-    renderDetail();
+    messageKind = el.dataset.kind; renderWhatsapp();
   }));
   const copyBtn = $('copyWhatsapp');
   if (copyBtn) copyBtn.addEventListener('click', async () => {
     try { await navigator.clipboard.writeText($('whatsappText').value); copyBtn.textContent = 'اتنسخت ✓'; }
     catch { $('whatsappText').select(); copyBtn.textContent = 'حددها وانسخها'; }
   });
-  renderRates();
+}
+
+function renderRatesCaptainOptions() {
+  const select = $('ratesCaptain');
+  if (!select) return;
+  select.innerHTML = `<option value="">اختار كابتن</option>` + captains.map((c) =>
+    `<option value="${c.id}" ${String(c.id) === String(selectedId) ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
 }
 
 function renderAll() {
@@ -497,6 +721,11 @@ function renderAll() {
   renderRequests();
   renderZones();
   renderDetail();
+  renderOverview();
+  renderWhatsapp();
+  renderRatesCaptainOptions();
+  renderMenu();
+  $('settingsLastUpdate').textContent = lastLoadedAt ? lastLoadedAt.toLocaleString('ar-EG') : NOT_RECORDED;
 }
 
 async function loadRates(captainId) {
@@ -508,7 +737,7 @@ async function loadRates(captainId) {
   ]);
   selectedRates = ratesRes.status === 'fulfilled' ? ratesRes.value : null;
   selectedPhone = detailRes.status === 'fulfilled' ? findPhoneDeep(detailRes.value) : null;
-  if (String(selectedId) === String(captainId)) { renderRates(); renderDetail(); }
+  if (String(selectedId) === String(captainId)) { renderRates(); renderDetail(); renderWhatsapp(); renderRatesCaptainOptions(); }
 }
 
 function selectCaptain(id, focusMap) {
@@ -517,6 +746,8 @@ function selectCaptain(id, focusMap) {
   selectedPhone = null;
   renderList();
   renderDetail();
+  renderWhatsapp();
+  renderRatesCaptainOptions();
   renderMap();
   const c = captains.find((x) => String(x.id) === String(id));
   if (focusMap && map && c && c.lat != null) map.setView([c.lat, c.lng], Math.max(map.getZoom(), 15));
@@ -542,6 +773,7 @@ async function loadBoard() {
     landmarks = normalizeLandmarks(landmarksRes.status === 'fulfilled'
       ? (Array.isArray(landmarksRes.value) ? landmarksRes.value : landmarksRes.value.results || []) : [], zones);
     captains = enrichCaptains(mergeCaptains(drivers, live), zones, landmarks);
+    allRequests = requests;
     waiting = waitingRequests(requests);
     lastLoadedAt = new Date();
     renderAll();
@@ -553,29 +785,27 @@ async function loadBoard() {
     }
     if (selectedId && captains.some((c) => String(c.id) === String(selectedId))) loadRates(selectedId);
   } catch (e) {
-    if (e.status === 401) { logout(); return; }
+    if (e.status === 401) { logout('الجلسة انتهت، سجّل دخولك تاني عشان تكمل.', currentRoute); return; }
     $('boardError').textContent = e.message;
     $('boardError').hidden = false;
   }
 }
 
-function showBoard() {
-  $('loginView').hidden = true;
-  $('boardView').hidden = false;
-  $('refreshBtn').hidden = false;
-  $('logoutBtn').hidden = false;
-  $('liveBadge').hidden = false;
+function enterApp(route) {
+  renderRoute(route || '/');
   loadBoard();
 }
 
-function logout() {
+function logout(message = '', returnTo = null) {
   token = '';
   sessionStorage.removeItem('gowwa-control-token');
-  $('loginView').hidden = false;
-  $('boardView').hidden = true;
-  $('refreshBtn').hidden = true;
-  $('logoutBtn').hidden = true;
-  $('liveBadge').hidden = true;
+  if (returnTo) sessionStorage.setItem('gowwa-control-return', safeReturnTo(returnTo));
+  history.replaceState({}, '', routeUrl(LOGIN_ROUTE));
+  renderRoute(LOGIN_ROUTE);
+  if (message) {
+    $('loginError').textContent = message;
+    $('loginError').hidden = false;
+  }
 }
 
 $('loginForm').addEventListener('submit', async (e) => {
@@ -591,40 +821,75 @@ $('loginForm').addEventListener('submit', async (e) => {
     token = data.access || data.token || '';
     if (!token) throw new Error('الدخول ما كملش، حاول تاني.');
     sessionStorage.setItem('gowwa-control-token', token);
-    showBoard();
+    const returnTo = safeReturnTo(sessionStorage.getItem('gowwa-control-return') || '/');
+    sessionStorage.removeItem('gowwa-control-return');
+    history.replaceState({}, '', routeUrl(returnTo));
+    enterApp(returnTo);
   } catch (err) {
     $('loginError').textContent = err.status === 401 ? 'الرقم أو كلمة السر مش صح.' : err.message;
     $('loginError').hidden = false;
   } finally {
     $('loginBtn').disabled = false;
-    $('loginBtn').textContent = 'دخول اللوحة';
+    $('loginBtn').textContent = 'دخول ←';
   }
 });
 
-document.querySelectorAll('.chip').forEach((chip) => chip.addEventListener('click', () => {
-  document.querySelectorAll('.chip').forEach((x) => x.classList.remove('on'));
+document.querySelectorAll('[data-filter]').forEach((chip) => chip.addEventListener('click', () => {
+  document.querySelectorAll('[data-filter]').forEach((x) => x.classList.remove('on'));
   chip.classList.add('on');
   filter = chip.dataset.filter;
   renderList();
 }));
-$('globalSearch').addEventListener('input', () => { renderList(); renderRequests(); renderMap(); });
+$('globalSearch').addEventListener('input', () => { renderList(); renderRequests(); renderOverview(); renderWhatsapp(); renderMap(); });
 $('refreshBtn').addEventListener('click', loadBoard);
-$('logoutBtn').addEventListener('click', logout);
-$('toggleZones').addEventListener('click', (e) => {
-  showZones = !showZones;
-  e.currentTarget.classList.toggle('on', showZones);
-  renderMap();
+$('sideLogout').addEventListener('click', () => logout());
+$('settingsLogout').addEventListener('click', () => logout());
+$('settingsRefresh').addEventListener('click', loadBoard);
+$('openMenu').addEventListener('click', openDrawer);
+$('closeMenu').addEventListener('click', closeDrawer);
+$('menuScrim').addEventListener('click', closeDrawer);
+document.querySelectorAll('[data-order-filter]').forEach((chip) => chip.addEventListener('click', () => {
+  document.querySelectorAll('[data-order-filter]').forEach((x) => x.classList.remove('on'));
+  chip.classList.add('on');
+  orderFilter = chip.dataset.orderFilter;
+  renderRequests();
+}));
+$('ratesCaptain').addEventListener('change', (e) => {
+  if (e.target.value) selectCaptain(e.target.value, false);
 });
-$('togglePlaces').addEventListener('click', (e) => {
-  showPlaces = !showPlaces;
-  e.currentTarget.classList.toggle('on', showPlaces);
-  renderMap();
+document.querySelectorAll('[data-map-layer]').forEach((btn) => {
+  btn.addEventListener('click', () => setMapLayer(btn.dataset.mapLayer));
 });
+renderMapLayerControls();
 $('fitMap').addEventListener('click', () => {
   renderMap.fitted = false;
   renderMap();
-  document.querySelector('.map-wrap').scrollIntoView({ behavior: 'smooth', block: 'center' });
+});
+$('zoomInMap').addEventListener('click', () => {
+  ensureMap();
+  if (map) map.setZoom(clampZoom(map.getZoom(), 1, map.getMinZoom(), map.getMaxZoom()));
+});
+$('zoomOutMap').addEventListener('click', () => {
+  ensureMap();
+  if (map) map.setZoom(clampZoom(map.getZoom(), -1, map.getMinZoom(), map.getMaxZoom()));
+});
+$('fullscreenMap').addEventListener('click', toggleMapFullscreen);
+document.addEventListener('fullscreenchange', () => {
+  setFullscreenButton();
+  setTimeout(() => { if (map) { map.invalidateSize(); renderMap(); } }, 80);
 });
 
-if (token) showBoard();
-setInterval(() => { if (token && !$('boardView').hidden) loadBoard(); }, 15000);
+window.addEventListener('popstate', () => {
+  const route = routeFromPathname(window.location.pathname, basePath());
+  const guarded = guardRoute(route, Boolean(token));
+  if (guarded.redirected) history.replaceState({}, '', routeUrl(guarded.route));
+  renderRoute(guarded.route);
+});
+
+const initialRoute = routeFromPathname(window.location.pathname, basePath());
+const initialGuard = guardRoute(initialRoute, Boolean(token));
+if (!token && initialGuard.returnTo) sessionStorage.setItem('gowwa-control-return', initialGuard.returnTo);
+if (initialGuard.redirected) history.replaceState({}, '', routeUrl(initialGuard.route));
+renderRoute(initialGuard.route);
+if (token) loadBoard();
+setInterval(() => { if (token && !$('appShell').hidden) loadBoard(); }, 15000);

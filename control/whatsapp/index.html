@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>لوحة إدارة التوصيل — جوّه</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="../styles.css">
+</head>
+<body>
+
+<!-- شاشة الدخول لوحدها: مفيش بيانات ولا خريطة ولا منيو قبل الدخول -->
+<section id="loginView" class="login-page" hidden>
+  <div class="login-art" aria-hidden="true">
+    <div class="login-orbit"><span class="login-scooter">🛵</span></div>
+    <strong>جوّه</strong>
+    <small>توصيل منظم، كابتن باين، وطلب معروف طريقه</small>
+  </div>
+  <form id="loginForm" class="login-card">
+    <span class="brand-mark big" aria-hidden="true">🛵</span>
+    <h1>لوحة إدارة التوصيل</h1>
+    <p>سجّل الدخول لمتابعة إدارة التوصيل بكل سهولة.</p>
+    <label>رقم الموبايل
+      <input id="phone" inputmode="tel" autocomplete="username" required placeholder="01xxxxxxxxx">
+    </label>
+    <label>كلمة السر
+      <input id="password" type="password" autocomplete="current-password" required placeholder="••••••••">
+    </label>
+    <p id="loginError" class="error" hidden></p>
+    <button class="btn green big" type="submit" id="loginBtn">دخول ←</button>
+    <small class="login-safe">🔒 بياناتك محمية وآمنة</small>
+  </form>
+</section>
+
+<!-- اللوحة بعد الدخول بس -->
+<div id="appShell" class="app-shell" hidden>
+  <aside id="sidebar" class="sidebar" aria-label="منيو لوحة الإدارة">
+    <div class="side-brand">
+      <span class="brand-mark" aria-hidden="true">🛵</span>
+      <div><strong>لوحة إدارة</strong><small>التوصيل</small></div>
+      <button id="closeMenu" class="icon-btn side-close" type="button" aria-label="اقفل المنيو">×</button>
+    </div>
+    <nav id="sideNav" class="side-nav"></nav>
+    <div class="side-help">
+      <strong>محتاج مساعدة؟</strong>
+      <small>كل قسم بيانات في مكانه من المنيو، والدخول محمي قبل أي عرض.</small>
+    </div>
+    <div class="side-user">
+      <span class="avatar mini">إد</span>
+      <div><strong>إدارة جوّه</strong><small>مدير النظام</small></div>
+      <button id="sideLogout" class="icon-btn" type="button" aria-label="خروج" title="خروج">↩</button>
+    </div>
+  </aside>
+  <button id="menuScrim" class="menu-scrim" type="button" aria-label="اقفل المنيو" hidden></button>
+
+  <div class="content-shell">
+    <header class="topbar">
+      <button id="openMenu" class="icon-btn menu-btn" type="button" aria-label="افتح المنيو">☰</button>
+      <div class="page-title">
+        <h1 id="pageTitle">نظرة عامة</h1>
+        <small id="pageSubtitle">ملخص عمليات التوصيل دلوقتي</small>
+      </div>
+      <label class="global-search">
+        <span aria-hidden="true">🔎</span>
+        <input id="globalSearch" placeholder="ابحث عن كابتن أو طلب أو منطقة…">
+      </label>
+      <div class="top-actions">
+        <span id="liveBadge" class="live-badge"><i></i>مباشر الآن</span>
+        <span id="lastUpdate" class="muted"></span>
+        <button id="refreshBtn" class="btn ghost" type="button">حدّث</button>
+      </div>
+    </header>
+
+    <main>
+      <p id="boardError" class="error" hidden></p>
+
+      <!-- / نظرة عامة -->
+      <section class="page" data-page="overview">
+        <section class="stats" id="stats" aria-label="أرقام التشغيل"></section>
+        <section class="overview-grid">
+          <article class="card summary-card wide overview-map-card">
+            <div class="section-head"><div><h2>الخريطة الحية</h2><small>كبّر وصفّر، أو افتحها بملء الشاشة واطويها وارجع</small></div>
+              <a class="text-link" href="/map" data-route="/map">الخريطة بالكامل ←</a></div>
+            <div id="overviewMapSlot" class="map-slot"></div>
+          </article>
+          <article class="card summary-card">
+            <div class="section-head"><div><h2>⭐ الطلب الجاي</h2><small>مكانه وطريقه منين لفين على الخريطة</small></div>
+              <a class="text-link" href="/map" data-route="/map">افتح الخريطة ←</a></div>
+            <div id="overviewFeatured"></div>
+          </article>
+          <article class="card summary-card">
+            <div class="section-head"><div><h2>الكباتن المتاحين</h2><small>أقرب ناس جاهزة دلوقتي</small></div>
+              <a class="text-link" href="/captains" data-route="/captains">عرض الكل ←</a></div>
+            <div id="overviewCaptains"></div>
+          </article>
+          <article class="card summary-card wide">
+            <div class="section-head"><div><h2>آخر الطلبات</h2><small>أحدث طلبات وصلت من الباك إند</small></div>
+              <a class="text-link" href="/orders" data-route="/orders">عرض كل الطلبات ←</a></div>
+            <div id="overviewOrders"></div>
+          </article>
+        </section>
+      </section>
+
+      <!-- /map الخريطة الحية -->
+      <section class="page" data-page="map" hidden>
+        <section class="zone-strip card">
+          <div class="section-head">
+            <h2>المناطق</h2>
+            <small id="zoneStripNote">مناطق الباك إند بحدودها ومراكزها — دوس منطقة تفلتر الكباتن والطلبات</small>
+          </div>
+          <div id="zoneChips" class="zone-chips"></div>
+        </section>
+        <div id="mapPageSlot" class="map-slot"><section id="mapWrap" class="map-wrap card" aria-label="الخريطة الحية">
+          <div id="map"></div>
+          <div class="map-title"><strong>الخريطة الحية</strong><small id="mapUpdated"></small></div>
+          <div id="requestMapCard" class="request-map-card" hidden></div>
+          <div class="map-zoom" aria-label="تكبير الخريطة">
+            <button id="zoomInMap" type="button" aria-label="كبّر الخريطة" title="كبّر الخريطة">+</button>
+            <button id="zoomOutMap" type="button" aria-label="صغّر الخريطة" title="صغّر الخريطة">−</button>
+            <button id="fullscreenMap" type="button" aria-label="تكبير الخريطة بملء الشاشة" title="تكبير الخريطة بملء الشاشة">⛶</button>
+          </div>
+          <div class="map-toggles" role="group" aria-label="تحكم في اللي يظهر على الخريطة">
+            <strong class="map-toggles-title">اللي يظهر على الخريطة</strong>
+            <button class="map-toggle on" type="button" data-map-layer="landmarks" data-layer-label="المعالم" aria-pressed="true"><span>📍 المعالم</span><small class="layer-state">شغال</small></button>
+            <button class="map-toggle on" type="button" data-map-layer="gates" data-layer-label="البوابات" aria-pressed="true"><span>🚪 البوابات</span><small class="layer-state">شغال</small></button>
+            <button class="map-toggle on" type="button" data-map-layer="zones" data-layer-label="المناطق" aria-pressed="true"><span>🗺️ المناطق</span><small class="layer-state">شغال</small></button>
+            <button class="map-toggle on" type="button" data-map-layer="captains" data-layer-label="الكباتن" aria-pressed="true"><span>👥 الكباتن</span><small class="layer-state">شغال</small></button>
+            <button class="map-toggle on" type="button" data-map-layer="orders" data-layer-label="الطلبات" aria-pressed="true"><span>📦 الطلبات</span><small class="layer-state">شغال</small></button>
+            <button id="fitMap" class="map-toggle fit" type="button">شوف الكل</button>
+          </div>
+          <div class="legend">
+            <strong>حالة الكابتن</strong>
+            <span><i style="background:#159a4c"></i>متاح</span>
+            <span><i style="background:#e8a100"></i>في أوردر</span>
+            <span><i style="background:#9aa5a0"></i>لوكيشن مقفول / مش شغال</span>
+            <span><i class="legend-line"></i>حدود المنطقة</span>
+            <span>📦 مكان استلام الطلب</span>
+            <span>🏁 مكان توصيل الطلب</span>
+            <span><i class="legend-route"></i>طريق الطلب منين لفين</span>
+          </div>
+        </section></div>
+      </section>
+
+      <!-- /captains الكباتن -->
+      <section class="page" data-page="captains" hidden>
+        <section class="captains-layout">
+          <aside class="panel captains-panel card">
+            <div class="panel-head">
+              <div><h2>الكباتن</h2><small>التابعين والأحرار وحالتهم ولوكيشنهم</small></div>
+              <span id="captainCount" class="count-badge"></span>
+            </div>
+            <div class="filters" role="tablist" aria-label="فلتر الكباتن">
+              <button data-filter="all" class="chip on" type="button">الكل</button>
+              <button data-filter="affiliated" class="chip" type="button">التابعين</button>
+              <button data-filter="free" class="chip" type="button">الأحرار</button>
+            </div>
+            <div id="captainList" class="captain-list"></div>
+          </aside>
+          <aside class="panel detail-panel card" id="detailPanel">
+            <div class="empty">دوس على أي كابتن عشان تشوف حالته ومنطقته وأقرب نقطة وأقرب طلب له.</div>
+          </aside>
+        </section>
+      </section>
+
+      <!-- /orders الطلبات -->
+      <section class="page" data-page="orders" hidden>
+        <section class="card requests-panel">
+          <div class="section-head">
+            <div><h2>الطلبات</h2><small>مستنية وشغالة وخلصت، دوس الطلب يفتح طريقه على الخريطة</small></div>
+            <span id="requestCount" class="count-badge"></span>
+          </div>
+          <div class="filters order-filters" role="tablist" aria-label="فلتر الطلبات">
+            <button data-order-filter="waiting" class="chip on" type="button">مستنية</button>
+            <button data-order-filter="active" class="chip" type="button">شغالة</button>
+            <button data-order-filter="done" class="chip" type="button">خلصت</button>
+            <button data-order-filter="all" class="chip" type="button">الكل</button>
+          </div>
+          <div id="requestList" class="request-list"></div>
+        </section>
+      </section>
+
+      <!-- /areas المناطق والأسعار -->
+      <section class="page" data-page="areas" hidden>
+        <section class="card zones-panel">
+          <div class="section-head">
+            <div><h2>المناطق وأسعارها</h2><small>كل منطقة: كباتنها وطلباتها وحدودها من داتا الباك إند</small></div>
+            <span id="zoneCount" class="count-badge"></span>
+          </div>
+          <div id="zoneList" class="zone-list"></div>
+          <div class="rates-box">
+            <div class="section-head">
+              <div><h3>أسعار مناطق الكابتن</h3><small>اختار كابتن عشان تشوف أسعاره الحقيقية</small></div>
+              <select id="ratesCaptain" aria-label="اختار كابتن للأسعار"></select>
+            </div>
+            <div id="ratesList"><div class="empty">اختار كابتن عشان تشوف أسعار مناطقه الحقيقية من الباك إند.</div></div>
+          </div>
+        </section>
+      </section>
+
+      <!-- /whatsapp رسائل واتساب -->
+      <section class="page" data-page="whatsapp" hidden>
+        <section class="whatsapp-layout">
+          <aside class="panel card">
+            <div class="panel-head"><div><h2>اختار الكابتن</h2><small>الرسالة بتتبني من أحدث حالته</small></div></div>
+            <div id="whatsappCaptainList" class="captain-list compact"></div>
+          </aside>
+          <article class="panel card" id="whatsappPanel">
+            <div class="empty">اختار كابتن عشان تجهز رسالة واتساب حسب أحدث حالة وطلب، وانت اللي تبعت بنفسك.</div>
+          </article>
+        </section>
+      </section>
+
+      <!-- /settings الإعدادات -->
+      <section class="page" data-page="settings" hidden>
+        <section class="settings-grid">
+          <article class="card settings-card">
+            <h2>الجلسة والدخول</h2>
+            <p>اللوحة محمية: أي قسم من غير دخول يرجع لشاشة الدخول، وبعد الدخول ترجع لنفس القسم. الجلسة المنتهية تخرجك بصراحة.</p>
+            <div class="kv"><span>آخر تحديث للبيانات</span><strong id="settingsLastUpdate">لسه ما اتسجلتش</strong></div>
+            <button id="settingsLogout" class="btn danger" type="button">خروج من اللوحة</button>
+          </article>
+          <article class="card settings-card">
+            <h2>التحديث الحي</h2>
+            <p>البيانات بتتحدث كل 15 ثانية وانت داخل اللوحة، وزرار «حدّث» فوق بيجيب أحدث حاجة فورًا.</p>
+            <button id="settingsRefresh" class="btn" type="button">حدّث البيانات دلوقتي</button>
+          </article>
+          <article class="card settings-card">
+            <h2>اللي لسه ناقص في الباك إند</h2>
+            <ul class="honest-list">
+              <li>تصنيف التابع والحر لكل كابتن: لسه ما اتسجلتش.</li>
+              <li>التعيين المباشر لطلب مستني لكابتن بعينه: لسه ما اتسجلتش.</li>
+              <li>رقم الكابتن لو ما جاش من الباك إند، زرار الواتساب يقف والرسالة تفضل للنسخ.</li>
+              <li>الكباتن غير المعتمدين أو درايفر المحل بس مش بيظهروا في نقطة الكباتن الحالية.</li>
+            </ul>
+          </article>
+        </section>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script type="module" src="../app.js"></script>
+</body>
+</html>
